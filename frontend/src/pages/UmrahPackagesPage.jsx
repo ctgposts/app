@@ -14,8 +14,11 @@ import { Plus, Package, Calendar, Users, Hotel, Bus } from 'lucide-react';
 const UmrahPackagesPage = () => {
   const { user } = useContext(AuthContext);
   const [packages, setPackages] = useState([]);
+  const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [bookingDialogOpen, setBookingDialogOpen] = useState(false);
+  const [selectedPackage, setSelectedPackage] = useState(null);
 
   const [form, setForm] = useState({
     package_name: '',
