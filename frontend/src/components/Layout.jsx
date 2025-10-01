@@ -13,8 +13,9 @@ const Layout = ({ children }) => {
     { path: '/', icon: LayoutDashboard, label: 'Dashboard', roles: ['admin', 'manager', 'staff'] },
     { path: '/tickets', icon: Ticket, label: 'Tickets', roles: ['admin', 'manager'] },
     { path: '/customers', icon: Users, label: 'Customers', roles: ['admin', 'manager', 'staff'] },
-    { path: '/umrah-packages', icon: Package, label: 'Umrah Packages', roles: ['admin', 'manager'] },
+    { path: '/umrah-packages', icon: Package, label: 'Umrah Packages', roles: ['admin', 'manager', 'staff'] },
     { path: '/visas', icon: FileText, label: 'Visas', roles: ['admin', 'manager', 'staff'] },
+    { path: '/reports', icon: BarChart3, label: 'Reports', roles: ['admin', 'manager'] },
   ];
 
   const handleLogout = () => {
