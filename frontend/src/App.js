@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import React, { useState, useEffect, createContext } from "react";
 import "@/App.css";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import axios from "axios";
@@ -14,8 +14,7 @@ const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 export const API = `${BACKEND_URL}/api`;
 
 // Auth Context
-export const AuthContext = React.createContext(null);
-const React = require('react');
+export const AuthContext = createContext(null);
 
 function App() {
   const [user, setUser] = useState(null);
