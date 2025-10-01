@@ -79,8 +79,10 @@ function App() {
             <Route path="/" element={user ? <Dashboard /> : <Navigate to="/login" />} />
             <Route path="/tickets" element={user ? <TicketsPage /> : <Navigate to="/login" />} />
             <Route path="/customers" element={user ? <CustomersPage /> : <Navigate to="/login" />} />
+            <Route path="/customers/:customerId" element={user ? <CustomerProfilePage /> : <Navigate to="/login" />} />
             <Route path="/umrah-packages" element={user ? <UmrahPackagesPage /> : <Navigate to="/login" />} />
             <Route path="/visas" element={user ? <VisasPage /> : <Navigate to="/login" />} />
+            <Route path="/reports" element={user ? <ReportsPage /> : <Navigate to="/login" />} />
           </Routes>
         </BrowserRouter>
       </div>
