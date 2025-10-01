@@ -2,7 +2,7 @@ import { useContext } from 'react';
 import { AuthContext } from '@/App';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
-import { LayoutDashboard, Ticket, Users, Package, FileText, LogOut, Plane } from 'lucide-react';
+import { LayoutDashboard, Ticket, Users, Package, FileText, LogOut, Plane, BarChart3 } from 'lucide-react';
 
 const Layout = ({ children }) => {
   const { user, logout } = useContext(AuthContext);
