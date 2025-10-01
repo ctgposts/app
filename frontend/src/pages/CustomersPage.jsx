@@ -204,15 +204,26 @@ const CustomersPage = () => {
                         <TableCell className="font-mono text-sm">{customer.passport_number || '-'}</TableCell>
                         <TableCell>{customer.address || '-'}</TableCell>
                         <TableCell>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleEdit(customer)}
-                            data-testid={`edit-customer-${customer.id}`}
-                          >
-                            <Edit className="w-4 h-4 mr-1" />
-                            Edit
-                          </Button>
+                          <div className="flex gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => navigate(`/customers/${customer.id}`)}
+                              data-testid={`view-customer-${customer.id}`}
+                            >
+                              <Eye className="w-4 h-4 mr-1" />
+                              View
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleEdit(customer)}
+                              data-testid={`edit-customer-${customer.id}`}
+                            >
+                              <Edit className="w-4 h-4 mr-1" />
+                              Edit
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))
