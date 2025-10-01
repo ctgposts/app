@@ -125,6 +125,7 @@ class UmrahPackage(BaseModel):
     meals_included: bool = False
     capacity: int
     booked: int = 0
+    available: int = 0
     status: str  # Active, Full, Completed, Cancelled
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
@@ -141,6 +142,26 @@ class UmrahPackageCreate(BaseModel):
     meals_included: bool = False
     capacity: int
 
+class PackageBooking(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    package_id: str
+    customer_id: str
+    booked_by: str  # user_id
+    booking_date: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    num_people: int
+    total_amount: float
+    payment_status: str  # Pending, Partial, Paid
+    amount_paid: float = 0
+    booking_status: str  # Confirmed, Cancelled, Completed
+    notes: Optional[str] = None
+
+class PackageBookingCreate(BaseModel):
+    package_id: str
+    customer_id: str
+    num_people: int
+    amount_paid: float = 0
+    notes: Optional[str] = None
+
 class Visa(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     customer_id: str
@@ -148,6 +169,7 @@ class Visa(BaseModel):
     country: str
     status: str  # Applied, Processing, Approved, Rejected, Delivered
     applied_date: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    applied_by: str  # user_id
     processing_fee: float
     government_fee: float
     total_fee: float
@@ -161,17 +183,34 @@ class VisaCreate(BaseModel):
     government_fee: float
     notes: Optional[str] = None
 
+class Payment(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    reference_id: str  # ticket_id, package_booking_id, or visa_id
+    reference_type: str  # ticket, package, visa
+    customer_id: str
+    amount: float
+    payment_method: str  # Cash, Card, Bank Transfer
+    payment_date: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    received_by: str  # user_id
+    notes: Optional[str] = None
+
+class PaymentCreate(BaseModel):
+    reference_id: str
+    reference_type: str
+    customer_id: str
+    amount: float
+    payment_method: str
+    notes: Optional[str] = None
+
 # ============= UTILITY FUNCTIONS =============
 
 def hash_password(password: str) -> str:
-    # Hash password using bcrypt
     password_bytes = password.encode('utf-8')
     salt = bcrypt.gensalt()
     hashed = bcrypt.hashpw(password_bytes, salt)
     return hashed.decode('utf-8')
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    # Verify password using bcrypt
     password_bytes = plain_password.encode('utf-8')
     hashed_bytes = hashed_password.encode('utf-8')
     return bcrypt.checkpw(password_bytes, hashed_bytes)
@@ -210,7 +249,6 @@ def require_role(allowed_roles: List[str]):
 # ============= SEED DATA =============
 
 async def seed_demo_users():
-    """Create demo users if they don't exist"""
     demo_users = [
         {
             "id": str(uuid.uuid4()),
@@ -272,7 +310,6 @@ async def purchase_ticket(
     ticket_data: TicketPurchase,
     current_user: dict = Depends(require_role(["admin"]))
 ):
-    """Admin only: Purchase tickets from supplier"""
     selling_price = ticket_data.purchase_price + ticket_data.commission + ticket_data.markup
     
     ticket = Ticket(
@@ -299,12 +336,19 @@ async def purchase_ticket(
 @api_router.get("/tickets", response_model=List[Ticket])
 async def get_tickets(
     status: Optional[str] = None,
+    search: Optional[str] = None,
     current_user: dict = Depends(get_current_user)
 ):
-    """Get all tickets with optional status filter"""
     query = {}
     if status:
         query["status"] = status
+    if search:
+        query["$or"] = [
+            {"airline": {"$regex": search, "$options": "i"}},
+            {"route": {"$regex": search, "$options": "i"}},
+            {"pnr": {"$regex": search, "$options": "i"}},
+            {"supplier_name": {"$regex": search, "$options": "i"}}
+        ]
     
     tickets = await db.tickets.find(query).to_list(1000)
     return [Ticket(**ticket) for ticket in tickets]
@@ -314,7 +358,6 @@ async def sell_ticket(
     sale_data: TicketSale,
     current_user: dict = Depends(require_role(["admin", "manager"]))
 ):
-    """Admin/Manager: Sell ticket to customer"""
     ticket = await db.tickets.find_one({"id": sale_data.ticket_id})
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
@@ -325,12 +368,10 @@ async def sell_ticket(
     if ticket["available_quantity"] < sale_data.quantity:
         raise HTTPException(status_code=400, detail="Not enough tickets available")
     
-    # Check if customer exists
     customer = await db.customers.find_one({"id": sale_data.customer_id})
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
     
-    # Update ticket
     new_available = ticket["available_quantity"] - sale_data.quantity
     new_status = "Sold" if new_available == 0 else "Booked"
     actual_price = sale_data.actual_selling_price if sale_data.actual_selling_price else ticket["selling_price"]
@@ -357,7 +398,6 @@ async def cancel_ticket(
     ticket_id: str,
     current_user: dict = Depends(require_role(["admin"]))
 ):
-    """Admin only: Cancel a ticket"""
     ticket = await db.tickets.find_one({"id": ticket_id})
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
@@ -376,15 +416,25 @@ async def create_customer(
     customer_data: CustomerCreate,
     current_user: dict = Depends(get_current_user)
 ):
-    """Create a new customer"""
     customer = Customer(**customer_data.dict())
     await db.customers.insert_one(customer.dict())
     return customer
 
 @api_router.get("/customers", response_model=List[Customer])
-async def get_customers(current_user: dict = Depends(get_current_user)):
-    """Get all customers"""
-    customers = await db.customers.find().to_list(1000)
+async def get_customers(
+    search: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
+    query = {}
+    if search:
+        query["$or"] = [
+            {"name": {"$regex": search, "$options": "i"}},
+            {"email": {"$regex": search, "$options": "i"}},
+            {"phone": {"$regex": search, "$options": "i"}},
+            {"passport_number": {"$regex": search, "$options": "i"}}
+        ]
+    
+    customers = await db.customers.find(query).to_list(1000)
     return [Customer(**customer) for customer in customers]
 
 @api_router.get("/customers/{customer_id}", response_model=Customer)
@@ -392,11 +442,47 @@ async def get_customer(
     customer_id: str,
     current_user: dict = Depends(get_current_user)
 ):
-    """Get customer by ID"""
     customer = await db.customers.find_one({"id": customer_id})
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
     return Customer(**customer)
+
+@api_router.get("/customers/{customer_id}/history")
+async def get_customer_history(
+    customer_id: str,
+    current_user: dict = Depends(get_current_user)
+):
+    customer = await db.customers.find_one({"id": customer_id})
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    
+    # Get all tickets
+    tickets = await db.tickets.find({"sold_to_customer": customer_id}).to_list(100)
+    
+    # Get all package bookings
+    package_bookings = await db.package_bookings.find({"customer_id": customer_id}).to_list(100)
+    
+    # Get package details
+    for booking in package_bookings:
+        package = await db.umrah_packages.find_one({"id": booking["package_id"]})
+        if package:
+            booking["package_name"] = package["package_name"]
+            booking["package_type"] = package["package_type"]
+    
+    # Get all visas
+    visas = await db.visas.find({"customer_id": customer_id}).to_list(100)
+    
+    # Get all payments
+    payments = await db.payments.find({"customer_id": customer_id}).to_list(100)
+    
+    return {
+        "customer": Customer(**customer).dict(),
+        "tickets": [Ticket(**t).dict() for t in tickets],
+        "package_bookings": package_bookings,
+        "visas": [Visa(**v).dict() for v in visas],
+        "payments": [Payment(**p).dict() for p in payments],
+        "total_spent": sum(p.get("amount", 0) for p in payments)
+    }
 
 @api_router.put("/customers/{customer_id}", response_model=Customer)
 async def update_customer(
@@ -404,7 +490,6 @@ async def update_customer(
     customer_data: CustomerCreate,
     current_user: dict = Depends(get_current_user)
 ):
-    """Update customer information"""
     customer = await db.customers.find_one({"id": customer_id})
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
@@ -424,16 +509,129 @@ async def create_umrah_package(
     package_data: UmrahPackageCreate,
     current_user: dict = Depends(require_role(["admin"]))
 ):
-    """Admin only: Create Umrah package"""
-    package = UmrahPackage(**package_data.dict(), status="Active")
+    package = UmrahPackage(
+        **package_data.dict(),
+        status="Active",
+        available=package_data.capacity
+    )
     await db.umrah_packages.insert_one(package.dict())
     return package
 
 @api_router.get("/umrah-packages", response_model=List[UmrahPackage])
-async def get_umrah_packages(current_user: dict = Depends(get_current_user)):
-    """Get all Umrah packages"""
-    packages = await db.umrah_packages.find().to_list(1000)
+async def get_umrah_packages(
+    status: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
+    query = {}
+    if status:
+        query["status"] = status
+    
+    packages = await db.umrah_packages.find(query).to_list(1000)
     return [UmrahPackage(**package) for package in packages]
+
+@api_router.post("/umrah-packages/book", response_model=PackageBooking)
+async def book_umrah_package(
+    booking_data: PackageBookingCreate,
+    current_user: dict = Depends(require_role(["admin", "manager", "staff"]))
+):
+    # Get package
+    package = await db.umrah_packages.find_one({"id": booking_data.package_id})
+    if not package:
+        raise HTTPException(status_code=404, detail="Package not found")
+    
+    if package["status"] != "Active":
+        raise HTTPException(status_code=400, detail="Package is not available for booking")
+    
+    available = package["capacity"] - package["booked"]
+    if available < booking_data.num_people:
+        raise HTTPException(status_code=400, detail=f"Only {available} slots available")
+    
+    # Check customer exists
+    customer = await db.customers.find_one({"id": booking_data.customer_id})
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    
+    # Calculate total
+    total_amount = package["price"] * booking_data.num_people
+    
+    # Determine payment status
+    if booking_data.amount_paid >= total_amount:
+        payment_status = "Paid"
+    elif booking_data.amount_paid > 0:
+        payment_status = "Partial"
+    else:
+        payment_status = "Pending"
+    
+    # Create booking
+    booking = PackageBooking(
+        package_id=booking_data.package_id,
+        customer_id=booking_data.customer_id,
+        booked_by=current_user["id"],
+        num_people=booking_data.num_people,
+        total_amount=total_amount,
+        payment_status=payment_status,
+        amount_paid=booking_data.amount_paid,
+        booking_status="Confirmed",
+        notes=booking_data.notes
+    )
+    
+    await db.package_bookings.insert_one(booking.dict())
+    
+    # Update package
+    new_booked = package["booked"] + booking_data.num_people
+    new_available = package["capacity"] - new_booked
+    new_status = "Full" if new_available == 0 else "Active"
+    
+    await db.umrah_packages.update_one(
+        {"id": booking_data.package_id},
+        {
+            "$set": {
+                "booked": new_booked,
+                "available": new_available,
+                "status": new_status
+            }
+        }
+    )
+    
+    # Record payment if any
+    if booking_data.amount_paid > 0:
+        payment = Payment(
+            reference_id=booking.id,
+            reference_type="package",
+            customer_id=booking_data.customer_id,
+            amount=booking_data.amount_paid,
+            payment_method="Cash",
+            received_by=current_user["id"],
+            notes=f"Initial payment for package booking"
+        )
+        await db.payments.insert_one(payment.dict())
+    
+    return booking
+
+@api_router.get("/umrah-packages/bookings")
+async def get_package_bookings(
+    customer_id: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
+    query = {}
+    if customer_id:
+        query["customer_id"] = customer_id
+    
+    bookings = await db.package_bookings.find(query).to_list(1000)
+    
+    # Enrich with package and customer details
+    for booking in bookings:
+        package = await db.umrah_packages.find_one({"id": booking["package_id"]})
+        customer = await db.customers.find_one({"id": booking["customer_id"]})
+        
+        if package:
+            booking["package_name"] = package["package_name"]
+            booking["package_type"] = package["package_type"]
+        if customer:
+            booking["customer_name"] = customer["name"]
+            booking["customer_phone"] = customer["phone"]
+    
+    return bookings
 
 # ============= VISA ROUTES =============
 
@@ -442,16 +640,26 @@ async def create_visa(
     visa_data: VisaCreate,
     current_user: dict = Depends(get_current_user)
 ):
-    """Create visa application"""
     total_fee = visa_data.processing_fee + visa_data.government_fee
-    visa = Visa(**visa_data.dict(), total_fee=total_fee, status="Applied")
+    visa = Visa(
+        **visa_data.dict(),
+        total_fee=total_fee,
+        status="Applied",
+        applied_by=current_user["id"]
+    )
     await db.visas.insert_one(visa.dict())
     return visa
 
 @api_router.get("/visas", response_model=List[Visa])
-async def get_visas(current_user: dict = Depends(get_current_user)):
-    """Get all visas"""
-    visas = await db.visas.find().to_list(1000)
+async def get_visas(
+    customer_id: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
+    query = {}
+    if customer_id:
+        query["customer_id"] = customer_id
+    
+    visas = await db.visas.find(query).to_list(1000)
     return [Visa(**visa) for visa in visas]
 
 @api_router.patch("/visas/{visa_id}/status")
@@ -460,7 +668,6 @@ async def update_visa_status(
     status: str,
     current_user: dict = Depends(require_role(["admin", "manager", "staff"]))
 ):
-    """Update visa status"""
     visa = await db.visas.find_one({"id": visa_id})
     if not visa:
         raise HTTPException(status_code=404, detail="Visa not found")
@@ -472,21 +679,79 @@ async def update_visa_status(
     
     return {"message": "Visa status updated successfully"}
 
-# ============= DASHBOARD STATS =============
+# ============= PAYMENT ROUTES =============
+
+@api_router.post("/payments", response_model=Payment)
+async def record_payment(
+    payment_data: PaymentCreate,
+    current_user: dict = Depends(get_current_user)
+):
+    payment = Payment(
+        **payment_data.dict(),
+        received_by=current_user["id"]
+    )
+    await db.payments.insert_one(payment.dict())
+    
+    # Update payment status if it's a package booking
+    if payment_data.reference_type == "package":
+        booking = await db.package_bookings.find_one({"id": payment_data.reference_id})
+        if booking:
+            new_amount_paid = booking["amount_paid"] + payment_data.amount
+            if new_amount_paid >= booking["total_amount"]:
+                payment_status = "Paid"
+            else:
+                payment_status = "Partial"
+            
+            await db.package_bookings.update_one(
+                {"id": payment_data.reference_id},
+                {
+                    "$set": {
+                        "amount_paid": new_amount_paid,
+                        "payment_status": payment_status
+                    }
+                }
+            )
+    
+    return payment
+
+@api_router.get("/payments", response_model=List[Payment])
+async def get_payments(
+    customer_id: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
+    query = {}
+    if customer_id:
+        query["customer_id"] = customer_id
+    
+    payments = await db.payments.find(query).to_list(1000)
+    return [Payment(**payment) for payment in payments]
+
+# ============= DASHBOARD & REPORTS =============
 
 @api_router.get("/dashboard/stats")
 async def get_dashboard_stats(current_user: dict = Depends(get_current_user)):
-    """Get dashboard statistics"""
     total_tickets = await db.tickets.count_documents({})
     available_tickets = await db.tickets.count_documents({"status": "Available"})
-    sold_tickets = await db.tickets.count_documents({"status": "Sold"})
+    sold_tickets = await db.tickets.count_documents({"status": {"$in": ["Sold", "Booked"]}})
     total_customers = await db.customers.count_documents({})
     total_packages = await db.umrah_packages.count_documents({})
     pending_visas = await db.visas.count_documents({"status": {"$in": ["Applied", "Processing"]}})
     
-    # Calculate revenue
-    sold_ticket_docs = await db.tickets.find({"status": "Sold"}).to_list(1000)
-    total_revenue = sum(ticket.get("selling_price", 0) for ticket in sold_ticket_docs)
+    # Package bookings
+    total_bookings = await db.package_bookings.count_documents({})
+    confirmed_bookings = await db.package_bookings.count_documents({"booking_status": "Confirmed"})
+    
+    # Revenue calculation
+    all_payments = await db.payments.find({}).to_list(10000)
+    total_revenue = sum(p.get("amount", 0) for p in all_payments)
+    
+    # Ticket revenue
+    sold_ticket_docs = await db.tickets.find({"status": {"$in": ["Sold", "Booked"]}}).to_list(1000)
+    ticket_revenue = sum((ticket.get("quantity", 0) - ticket.get("available_quantity", 0)) * ticket.get("selling_price", 0) for ticket in sold_ticket_docs)
+    
+    # Package revenue
+    package_bookings = await db.package_bookings.find({}).to_list(1000)
+    package_revenue = sum(b.get("amount_paid", 0) for b in package_bookings)
     
     return {
         "total_tickets": total_tickets,
@@ -495,7 +760,48 @@ async def get_dashboard_stats(current_user: dict = Depends(get_current_user)):
         "total_customers": total_customers,
         "total_packages": total_packages,
         "pending_visas": pending_visas,
-        "total_revenue": total_revenue
+        "total_bookings": total_bookings,
+        "confirmed_bookings": confirmed_bookings,
+        "total_revenue": total_revenue,
+        "ticket_revenue": ticket_revenue,
+        "package_revenue": package_revenue
+    }
+
+@api_router.get("/reports/revenue")
+async def get_revenue_report(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    current_user: dict = Depends(require_role(["admin", "manager"]))
+):
+    # Get all tickets sold
+    tickets = await db.tickets.find({"status": {"$in": ["Sold", "Booked"]}}).to_list(1000)
+    
+    ticket_revenue = 0
+    ticket_profit = 0
+    for ticket in tickets:
+        sold_qty = ticket.get("quantity", 0) - ticket.get("available_quantity", 0)
+        revenue = sold_qty * ticket.get("selling_price", 0)
+        cost = sold_qty * ticket.get("purchase_price", 0)
+        profit = revenue - cost
+        
+        ticket_revenue += revenue
+        ticket_profit += profit
+    
+    # Get all package bookings
+    bookings = await db.package_bookings.find({}).to_list(1000)
+    package_revenue = sum(b.get("amount_paid", 0) for b in bookings)
+    
+    # Get all payments
+    payments = await db.payments.find({}).to_list(1000)
+    
+    return {
+        "ticket_revenue": ticket_revenue,
+        "ticket_profit": ticket_profit,
+        "package_revenue": package_revenue,
+        "total_revenue": ticket_revenue + package_revenue,
+        "total_payments_collected": sum(p.get("amount", 0) for p in payments),
+        "total_tickets_sold": len([t for t in tickets if t.get("available_quantity", 0) == 0]),
+        "total_packages_booked": len(bookings)
     }
 
 # Include the router in the main app
@@ -509,7 +815,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
