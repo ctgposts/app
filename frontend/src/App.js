@@ -8,6 +8,8 @@ import TicketsPage from "@/pages/TicketsPage";
 import CustomersPage from "@/pages/CustomersPage";
 import UmrahPackagesPage from "@/pages/UmrahPackagesPage";
 import VisasPage from "@/pages/VisasPage";
+import CustomerProfilePage from "@/pages/CustomerProfilePage";
+import ReportsPage from "@/pages/ReportsPage";
 import { Toaster } from "@/components/ui/sonner";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
